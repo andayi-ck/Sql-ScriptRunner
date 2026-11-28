@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using KabarakScriptRunner.Data.Repositories;
 using KabarakScriptRunner.Data.Models;
 using KabarakScriptRunnerApp.Services;
@@ -17,8 +19,6 @@ namespace KabarakScriptRunnerApp
             InitializeComponent();
             _scriptRepository = scriptRepository;
             Loaded += async (_, _) => await LoadDepartmentsAsync();
-
-            txtSqlText.TextChanged += (_, _) => { _isSyntaxValidated = false; btnSave.IsEnabled = false; lblValidationStatus.Text = ""; };
         }
 
         private async System.Threading.Tasks.Task LoadDepartmentsAsync()
@@ -50,7 +50,6 @@ namespace KabarakScriptRunnerApp
             }
             else
             {
-                // Parser errors are generic syntax errors — safe to show.
                 lblValidationStatus.Text = "❌ Error: " + string.Join("\n", errors);
                 lblValidationStatus.Foreground = System.Windows.Media.Brushes.Red;
                 _isSyntaxValidated = false;
@@ -58,13 +57,10 @@ namespace KabarakScriptRunnerApp
             }
         }
 
-        private void txtSqlText_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+        private void txtSqlText_TextChanged(object sender, TextChangedEventArgs e)
         {
-            var lineCount = txtSqlText.LineCount;
-            if (lineCount < 1) lineCount = 1;
-
-            var numbers = string.Join("\n", System.Linq.Enumerable.Range(1, lineCount));
-            txtLineNumbers.Text = numbers;
+            // Recalculate line numbers when text changes
+            UpdateLineNumbers();
 
             lblCharCount.Text = $"{txtSqlText.Text.Length} characters";
 
@@ -73,15 +69,35 @@ namespace KabarakScriptRunnerApp
             lblValidationStatus.Text = "";
         }
 
-        private void txtSqlText_ScrollChanged(object sender, System.Windows.Controls.ScrollChangedEventArgs e)
+        private void UpdateLineNumbers()
         {
-            if (e.VerticalChange != 0)
+            // Get the current visual line count (accounts for word wrapping)
+            int lineCount = txtSqlText.LineCount;
+
+            if (string.IsNullOrEmpty(txtSqlText.Text) || lineCount < 1)
+                lineCount = 1;
+
+            // Build the line numbers string
+            var numbers = string.Join("\n", System.Linq.Enumerable.Range(1, lineCount));
+            txtLineNumbers.Text = numbers;
+        }
+
+        private void txtSqlText_ScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            // Optional: If you want the line numbers to scroll up/down with the text,
+            // you would implement scroll syncing here.
+        }
+
+        private void txtSqlText_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            txtPlaceholder.Visibility = Visibility.Collapsed;
+        }
+
+        private void txtSqlText_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            if (string.IsNullOrEmpty(txtSqlText.Text))
             {
-                var scrollViewer = (System.Windows.Controls.ScrollViewer)e.OriginalSource;
-                if (scrollViewer.Name == "PART_ContentHost")
-                {
-                    // Scroll sync logic if needed
-                }
+                txtPlaceholder.Visibility = Visibility.Visible;
             }
         }
 
@@ -110,7 +126,7 @@ namespace KabarakScriptRunnerApp
                 }
 
                 var dept = cmbDepartment.SelectedItem as Department;
-                var targetDb = (cmbTargetDatabase.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Content?.ToString() ?? "SQLServer";
+                var targetDb = (cmbTargetDatabase.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "SQLServer";
 
                 await _scriptRepository.CreateScriptAsync(
                     name,
@@ -129,8 +145,6 @@ namespace KabarakScriptRunnerApp
             }
             catch (Exception ex)
             {
-                // EH-01: this path was already safe (generic message). Now it also
-                // logs with a correlation ID via SafeErrorMessage, so support can trace it.
                 var safe = SafeErrorMessage.For(ex, $"ScriptEditor.Save({name})");
                 MessageBox.Show(
                     $"An error occurred while saving the script.\n\n{safe}",
