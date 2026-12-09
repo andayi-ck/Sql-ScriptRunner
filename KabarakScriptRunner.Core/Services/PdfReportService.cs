@@ -6,22 +6,27 @@ using System.Linq;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
+using QuestPDF.Drawing;
 
 namespace KabarakScriptRunner.Core.Services
 {
-    /// <summary>
-    /// Professional PDF report generator using QuestPDF.
-    /// Supports data reports (from a DataTable) and dashboard summary reports.
-    /// </summary>
     public static class PdfReportService
     {
-        // Branding (all as QuestPDF Color values so `var bg = alt ? X : Y` works cleanly)
+        // Branding
         private static readonly Color PrimaryColor = Color.FromHex("#1565C0");
         private static readonly Color AccentColor = Color.FromHex("#4FC3F7");
         private static readonly Color HeaderBg = Color.FromHex("#E3F2FD");
         private static readonly Color RowAltBg = Color.FromHex("#F5F9FF");
         private static readonly Color BorderColor = Color.FromHex("#CFD8DC");
         private static readonly Color WhiteBg = Colors.White;
+
+        static PdfReportService()
+        {
+            // QuestPDF 2026.9.x fixes: Force it to use the built-in Lato font
+            // and disable throwing errors if a font is missing.
+            QuestPDF.Settings.UseSystemFonts = true;
+            QuestPDF.Settings.ThrowOnMissingFontFamilies = false;
+        }
 
         // ============================================
         // 1. DATA REPORT
@@ -48,7 +53,7 @@ namespace KabarakScriptRunner.Core.Services
                 {
                     page.Size(PageSizes.A4.Landscape());
                     page.Margin(24);
-                    page.DefaultTextStyle(t => t.FontSize(9).FontFamily("Arial"));
+                    page.DefaultTextStyle(t => t.FontSize(9).FontFamily("Lato"));
 
                     page.Header().Element(header => ComposeHeader(header, reportTitle, subtitle, generatedBy));
 
@@ -97,7 +102,7 @@ namespace KabarakScriptRunner.Core.Services
                 {
                     page.Size(PageSizes.A4.Portrait());
                     page.Margin(30);
-                    page.DefaultTextStyle(t => t.FontSize(10).FontFamily("Arial"));
+                    page.DefaultTextStyle(t => t.FontSize(10).FontFamily("Lato"));
 
                     page.Header().Element(h =>
                         ComposeHeader(h, "Kabarak Script Runner — Dashboard Summary",
@@ -280,7 +285,6 @@ namespace KabarakScriptRunner.Core.Services
         {
             container.Table(t =>
             {
-                // Set custom column widths based on column names to prevent text wrapping
                 t.ColumnsDefinition(cols =>
                 {
                     foreach (DataColumn column in table.Columns)
@@ -288,23 +292,32 @@ namespace KabarakScriptRunner.Core.Services
                         switch (column.ColumnName.ToLower())
                         {
                             case "runid":
-                                cols.ConstantColumn(50);
+                            case "actionid": // Keep ID columns tight
+                                cols.ConstantColumn(60);
                                 break;
                             case "rowsaffected":
-                                cols.ConstantColumn(70); // Wider so the header doesn't wrap
+                                cols.ConstantColumn(70);
                                 break;
                             case "startedat":
                             case "finishedat":
+                            case "timestamp":
                                 cols.ConstantColumn(110);
                                 break;
                             case "userid":
-                                cols.ConstantColumn(70);
+                                cols.ConstantColumn(80);
                                 break;
                             case "status":
                                 cols.ConstantColumn(60);
                                 break;
+                            case "targettype":
+                                cols.ConstantColumn(80);
+                                break;
+                            case "targetid":
+                                cols.ConstantColumn(70);
+                                break;
                             case "outputpath":
                             case "errormessage":
+                            case "details":
                                 cols.RelativeColumn(2); // More space for long text
                                 break;
                             default:
@@ -319,14 +332,23 @@ namespace KabarakScriptRunner.Core.Services
                 {
                     foreach (DataColumn column in table.Columns)
                     {
-                        header.Cell()
+                        var isIdColumn = column.ColumnName.Equals("ActionId", StringComparison.OrdinalIgnoreCase) ||
+                                         column.ColumnName.Equals("RunId", StringComparison.OrdinalIgnoreCase);
+
+                        var cell = header.Cell()
                             .Background(HeaderBg)
                             .BorderBottom(1).BorderColor(PrimaryColor)
                             .Padding(5)
-                            .AlignMiddle() // Center the header text vertically
-                            .Text(column.ColumnName)
-                            .Bold()
-                            .FontColor(PrimaryColor);
+                            .AlignMiddle();
+
+                        if (isIdColumn)
+                        {
+                            cell.AlignCenter().Text(column.ColumnName).Bold().FontColor(PrimaryColor);
+                        }
+                        else
+                        {
+                            cell.Text(column.ColumnName).Bold().FontColor(PrimaryColor);
+                        }
                     }
                 });
 
@@ -343,16 +365,20 @@ namespace KabarakScriptRunner.Core.Services
                         var value = row[i];
                         var text = FormatCellValue(value);
                         var numeric = value is decimal or double or float or int or long or short;
+                        var isIdColumn = column.ColumnName.Equals("ActionId", StringComparison.OrdinalIgnoreCase) ||
+                                         column.ColumnName.Equals("RunId", StringComparison.OrdinalIgnoreCase);
 
                         var cell = t.Cell()
                             .Background(bg)
                             .BorderBottom(0.5f).BorderColor(BorderColor)
                             .Padding(4)
-                            .AlignMiddle(); // Center text vertically
+                            .AlignMiddle();
 
-                        // Center specific columns like RunId and RowsAffected
-                        if (column.ColumnName.Equals("RunId", StringComparison.OrdinalIgnoreCase) ||
-                            column.ColumnName.Equals("RowsAffected", StringComparison.OrdinalIgnoreCase))
+                        if (isIdColumn)
+                        {
+                            cell.AlignCenter().Text(text);
+                        }
+                        else if (column.ColumnName.Equals("RowsAffected", StringComparison.OrdinalIgnoreCase))
                         {
                             cell.AlignCenter().Text(text);
                         }
@@ -368,7 +394,6 @@ namespace KabarakScriptRunner.Core.Services
                 }
             });
         }
-
 
         private static void ComposeKpiCard(IContainer container, string label, string value)
         {
